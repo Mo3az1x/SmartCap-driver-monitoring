@@ -38,3 +38,6 @@ poster = DashboardPoster(args.dashboard) if args.dashboard else None            
 Run: `python server.py` then `python src/live_img.py --model models/img_cnn.pt --camera 1 --dashboard http://localhost:8000`
 The dashboard shows the model states (ATTENTIVE / DROWSINESS_SUSPECTED / HIGH_RISK / UNKNOWN), risk level, evidence and the class probabilities.
 The ESP32 stream takes one client: with `--camera esp32` nothing else may read the stream.
+
+
+
