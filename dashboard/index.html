@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SmartCap Dashboard</title>
+<style>
+:root{--bg:#0f1b33;--card:#16264a;--tx:#e8eefc;--mut:#8fa0c4;--ok:#10b981}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,Segoe UI,Calibri,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 20px}
+h1{font-size:18px;margin:0}.pill{padding:3px 10px;border-radius:99px;background:#243a6b;font-size:12px}
+main{display:grid;grid-template-columns:repeat(12,1fr);gap:12px;padding:0 20px 20px}
+.card{background:var(--card);border-radius:12px;padding:14px}.c4{grid-column:span 4}.c8{grid-column:span 8}.c12{grid-column:span 12}.c3{grid-column:span 3}
+@media(max-width:900px){.c3,.c4,.c8{grid-column:span 12}}
+h2{font-size:12px;color:var(--mut);margin:0 0 8px;text-transform:uppercase;letter-spacing:.08em}
+#big{font-size:30px;font-weight:700;overflow-wrap:anywhere}.pr{display:flex;align-items:center;gap:8px;font-size:12px;margin-top:4px}.pr i{display:block;height:8px;border-radius:4px}.sub{color:var(--mut)}
+.m{font-size:26px;font-weight:700}canvas{width:100%;height:150px;display:block}
+.row{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #243a6b}
+.b{padding:1px 8px;border-radius:99px;font-size:12px;color:#fff}
+#tl{display:flex;gap:1px;height:22px}#tl div{flex:1}
+table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px solid #243a6b}
+a.btn{color:#fff;background:#2f5fd0;padding:6px 12px;border-radius:8px;text-decoration:none}
+.leg span{margin-right:12px;font-size:12px}
+</style></head><body>
+<header><h1>SmartCap Driver Monitor</h1><div><span class="pill" id="conn">connecting...</span> <a class="btn" href="/export.csv">Export CSV</a></div></header>
+<main>
+ <div class="card c4" id="stateCard"><h2>Driver state</h2><div id="big">-</div><div class="sub" id="sub">waiting for data</div><div id="probs"></div></div>
+ <div class="card c3"><h2>Risk score</h2><div class="m" id="risk">-</div><div class="sub" id="conf">confidence -</div></div>
+ <div class="card c3"><h2>Eyes / mouth</h2><div class="m" id="ear">-</div><div class="sub" id="mar">-</div></div>
+ <div class="card c4"><h2>Sensor health</h2><div id="health"></div></div>
+ <div class="card c4"><h2>Eyes (EAR / MAR)</h2><canvas id="c1"></canvas><div class="leg"><span style="color:#22b8cf">EAR</span><span style="color:#f59e0b">MAR</span></div></div>
+ <div class="card c4"><h2>Head (pitch / roll)</h2><canvas id="c2"></canvas><div class="leg"><span style="color:#22b8cf">pitch</span><span style="color:#f59e0b">roll</span></div></div>
+ <div class="card c4"><h2>Risk score</h2><canvas id="c3"></canvas></div>
+ <div class="card c12"><h2>Last 2 minutes</h2><div id="tl"></div></div>
+ <div class="card c12"><h2>Events (state changes)</h2><table id="ev"></table></div>
+</main>
+<script>
+const COL={ATTENTIVE:'#10b981',NORMAL:'#10b981',DISTRACTED:'#f59e0b',DROWSY:'#f97316',DROWSINESS_SUSPECTED:'#f97316',CRITICAL:'#ef4444',HIGH_RISK:'#ef4444',UNKNOWN:'#64748b'};
+const DANGER=['DROWSY','CRITICAL','DROWSINESS_SUSPECTED','HIGH_RISK'];
+const col=s=>COL[s]||COL.UNKNOWN, $=id=>document.getElementById(id);
+const num=(v,d=2)=>typeof v==='number'?v.toFixed(d):'-';
+let hist=[],last=0,lastPush=0,cur=null,msg={};
+const es=new EventSource('/stream');
+es.onopen=()=>{$('conn').textContent='connected'};
+es.onerror=()=>{$('conn').textContent='reconnecting...'};
+es.onmessage=e=>{msg=JSON.parse(e.data);last=Date.now();
+ if(last-lastPush>=1000){lastPush=last;hist.push(msg);if(hist.length>120)hist.shift();}
+ if(msg.state!==cur){cur=msg.state;loadEvents();} render();};
+function badge(t,ok){return `<span class="b" style="background:${t==null?'#64748b':ok?'#10b981':'#ef4444'}">${t??'n/a'}</span>`}
+function render(){
+ const stale=Date.now()-last>3000, s=stale?'UNKNOWN':msg.state;   // no data = UNKNOWN, never "attentive"
+ $('big').textContent=s;$('big').style.color=col(s);
+ $('stateCard').style.outline=DANGER.includes(s)?`3px solid ${col(s)}`:'none';
+ $('sub').textContent=stale?'no data from the gateway':((msg.state_reasons||(msg.evidence||[]).join(', '))?(msg.state_reasons||(msg.evidence||[]).join(', '))+'  ·  ':'')+`updated ${((Date.now()-last)/1000).toFixed(0)}s ago`;
+ $('risk').textContent=num(msg.risk_score);$('conf').textContent=(msg.risk_level?msg.risk_level+'  ·  ':'')+'confidence '+num(msg.confidence)+(msg.sensor_quality!=null?'  ·  sensor quality '+num(msg.sensor_quality):'');
+ $('probs').innerHTML=stale?'':Object.entries(msg.probs||{}).map(([k,v])=>`<div class="pr"><span style="width:90px">${k}</span><i style="width:${Math.round(v*120)}px;background:${col(s)}"></i>${num(v)}</div>`).join('');
+ $('ear').textContent='EAR '+num(msg.ear,3);$('mar').textContent='MAR '+num(msg.mar,3)+'  PERCLOS '+num(msg.perclos);
+ $('health').innerHTML=[['Camera',badge(msg.camera_status,msg.camera_status==='OK')],['IMU',badge(msg.imu_status,msg.imu_status==='OK')],
+  ['Vision',msg.vision_status?badge(msg.vision_status,msg.vision_status==='OK'):'-'],['IMU quality',num(msg.imu_quality)],['Calibration',msg.calibration_status??'-'],['Eye state',(msg.eye_state??'-')+' '+num(msg.closure_duration_s,1)+'s'],['Head-down',(msg.head_down_duration_ms??'-')+' ms'],['Nodding',num(msg.nodding_score)],['Yawns / blinks per min',(msg.yawn_count??'-')+' / '+num(msg.blink_rate_per_min,0)],['Vision FPS',num(msg.processing_fps,1)]]
+  .map(r=>`<div class="row"><span>${r[0]}</span><span>${r[1]}</span></div>`).join('');
+ draw($('c1'),[[hist.map(h=>h.ear),'#22b8cf'],[hist.map(h=>h.mar),'#f59e0b']],0,0.7);
+ draw($('c2'),[[hist.map(h=>h.pitch_deg),'#22b8cf'],[hist.map(h=>h.roll_deg),'#f59e0b']],-60,60);
+ draw($('c3'),[[hist.map(h=>h.risk_score),'#ef4444']],0,1);
+ $('tl').innerHTML=hist.map(h=>`<div style="background:${col(h.state)}" title="${h.state}"></div>`).join('');
+}
+function draw(cv,series,mn,mx){const r=devicePixelRatio||1,w=cv.width=cv.clientWidth*r,h=cv.height=cv.clientHeight*r,g=cv.getContext('2d');
+ g.strokeStyle='#243a6b';g.lineWidth=1;for(let i=0;i<=4;i++){const y=h*i/4;g.beginPath();g.moveTo(0,y);g.lineTo(w,y);g.stroke();}
+ g.fillStyle='#8fa0c4';g.font=`${11*r}px sans-serif`;g.fillText(mx,4,12*r);g.fillText(mn,4,h-4);
+ series.forEach(([d,c])=>{g.strokeStyle=c;g.lineWidth=2*r;g.beginPath();let on=false;
+  d.forEach((v,i)=>{if(typeof v!=='number'){on=false;return;}const x=w*i/119,y=h-(v-mn)/(mx-mn)*h;on?g.lineTo(x,y):g.moveTo(x,y);on=true;});g.stroke();});}
+async function loadEvents(){try{const rows=await (await fetch('/api/events')).json();
+ $('ev').innerHTML='<tr><td class="sub">Time</td><td class="sub">From</td><td class="sub">To</td></tr>'+rows.map(([t,a,b])=>
+ `<tr><td>${new Date(t).toLocaleTimeString()}</td><td>${a??'-'}</td><td style="color:${col(b)};font-weight:700">${b}</td></tr>`).join('');}catch(e){}}
+setInterval(render,500);loadEvents();
+</script></body></html>

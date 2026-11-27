@@ -252,8 +252,7 @@ dist/
 
 .vscode/
 
+# SmartCap runtime output
 gateway/receiver/output/
 gateway/receiver/models/
-
-gateway/receiver/output/
-gateway/receiver/models/
+dashboard/*.db

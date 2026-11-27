@@ -5,6 +5,7 @@ Live driver state from the IMAGE model (CNN): camera -> face crop -> CNN -> smoo
     python src/live_img.py --model models/img_cnn.pt --camera esp32      # cap camera
     python src/live_img.py --model models/img_cnn.onnx --camera 1        # ONNX (what the Raspberry Pi would run)
     python src/live_img.py --model models/img_cnn.pt --images my_images/alert --no-show   # test on a folder, no camera
+    python src/live_img.py --model models/img_cnn.pt --camera 1 --dashboard http://localhost:8000   # send to the dashboard
 
 Rules (starting values, tune with the team):
   no face for > 1.5 s            -> UNKNOWN (never ATTENTIVE when the camera sees nothing)
@@ -30,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import imgmodels as im  # noqa: E402
 from engine import risk_level_for  # noqa: E402
 from landmarks import DEFAULT_MODEL, open_camera  # noqa: E402
+from dashboard_post import DashboardPoster  # noqa: E402   (EDIT 1: dashboard)
 
 COLOR = {"ATTENTIVE": (0, 200, 0), "DROWSINESS_SUSPECTED": (0, 100, 255), "HIGH_RISK": (0, 0, 255),
          "UNKNOWN": (180, 180, 180)}
@@ -259,6 +261,7 @@ def main():
     p.add_argument("--settle", type=float, default=1.0,
                    help="--eval: ignore this many seconds after each key press (you are still changing pose)")
     p.add_argument("--eval-out", default=str(Path(__file__).resolve().parents[1] / "reports" / "live_eval"))
+    p.add_argument("--dashboard", default=None, help="e.g. http://localhost:8000")   # EDIT 2: dashboard
     args = p.parse_args()
 
     pred = Predictor(args.model)
@@ -266,8 +269,10 @@ def main():
     log = open(args.log, "a", encoding="utf-8") if args.log else None
     last_print = [0.0]
     ev = LiveEval(pred.classes, args.settle) if args.eval else None
+    poster = DashboardPoster(args.dashboard) if args.dashboard else None             # EDIT 3: dashboard
 
     def handle(msg, t):
+        if poster: poster.send(msg)                                                  # EDIT 4: dashboard
         if t - last_print[0] >= 1.0:
             last_print[0] = t
             print(f"{msg['state']:<22} risk={msg['risk_level']:<8} conf={msg['confidence']:.2f} {msg['evidence']}")
