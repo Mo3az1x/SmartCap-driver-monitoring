@@ -35,6 +35,7 @@ from dashboard_post import DashboardPoster  # noqa: E402   (EDIT 1: dashboard)
 
 COLOR = {"ATTENTIVE": (0, 200, 0), "DROWSINESS_SUSPECTED": (0, 100, 255), "HIGH_RISK": (0, 0, 255),
          "UNKNOWN": (180, 180, 180)}
+YAWN_COLOR = (0, 220, 255)   # BGR: yellow for yawning (eyes closed stays orange, high risk red)
 PRE = 128      # same two-step resize the test images went through (saved 128x128 crops -> model size)
 
 
@@ -225,12 +226,18 @@ def draw(frame, msg, box, fps):
     import cv2
     h, w = frame.shape[:2]
     color = COLOR.get(msg["state"], (255, 255, 255))
+    label = msg["state"]                      # display only: the state itself is not changed
+    ev0 = msg["evidence"][0] if msg["evidence"] else ""
+    if ev0 == "yawning":
+        color, label = YAWN_COLOR, "YAWNING"
+    elif ev0.startswith("eyes_closed"):
+        label = "EYES CLOSED - HIGH RISK" if msg["state"] == "HIGH_RISK" else "EYES CLOSED"
     if box is not None:
         x, y, bw, bh = box
         cv2.rectangle(frame, (x, y), (x + bw, y + bh), color, 2)
     if msg["state"] in ("HIGH_RISK", "DROWSINESS_SUSPECTED"):
         cv2.rectangle(frame, (0, 0), (w - 1, h - 1), color, 8)
-    cv2.putText(frame, f"State: {msg['state']}", (12, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.95, color, 3)
+    cv2.putText(frame, f"State: {label}", (12, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.95, color, 3)
     risk = "-" if msg["risk_score"] is None else f"{msg['risk_score']:.2f}"
     cv2.putText(frame, f"risk {msg['risk_level']} ({risk})  conf {msg['confidence']:.2f}  fps {fps:.0f}", (12, 62),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
