@@ -256,3 +256,5 @@ dist/
 gateway/receiver/output/
 gateway/receiver/models/
 dashboard/*.db
+
+.agents
