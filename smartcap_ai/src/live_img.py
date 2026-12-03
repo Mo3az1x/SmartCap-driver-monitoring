@@ -3,9 +3,15 @@ Live driver state from the IMAGE model (CNN): camera -> face crop -> CNN -> smoo
 
     python src/live_img.py --model models/img_cnn.pt --camera 1          # laptop front camera
     python src/live_img.py --model models/img_cnn.pt --camera esp32      # cap camera
+    python src/live_img.py --model models/img_cnn.pt --camera http://192.168.4.1/stream     # cap camera
     python src/live_img.py --model models/img_cnn.onnx --camera 1        # ONNX (what the Raspberry Pi would run)
     python src/live_img.py --model models/img_cnn.pt --images my_images/alert --no-show   # test on a folder, no camera
-    python src/live_img.py --model models/img_cnn.pt --camera 1 --dashboard http://localhost:8000   # send to the dashboard
+    python src/live_img.py --model models/img_cnn.pt --camera 0 --dashboard http://localhost:8000   # send to the dashboard
+    python src/live_img.py --model models\img_cnn.pt --camera http://192.168.4.1/stream --dashboard http://localhost:8000
+     
+     cd D:/SmartCap-driver-monitoring\dashboard                                    
+     >> python server.py  
+
 
 Rules (starting values, tune with the team):
   no face for > 1.5 s            -> UNKNOWN (never ATTENTIVE when the camera sees nothing)
