@@ -69,9 +69,10 @@ The project does **not** claim to medically diagnose fatigue, identify drivers, 
 │  Driver State + Confidence + Diagnostic Status            │
 └─────────────────────┼────────────────────────────────────┘
                       │
-          ┌───────────┴────────────┐
-          ▼                        ▼
-  Future Haptic Alert      Future Prototype CAN Message
+          ┌───────────┼────────────┬──────────────────┐
+          ▼           ▼            ▼                  
+  Local Web      Future Haptic   Future Prototype
+  Dashboard      Alert           CAN Message
 ```
 
 ---
@@ -84,6 +85,7 @@ The project does **not** claim to medically diagnose fatigue, identify drivers, 
 | MPU6050 | Captures head-motion features | Working |
 | Arduino Uno/Nano | Temporary IMU development controller | Working |
 | Laptop | Development edge gateway for vision and IMU processing | Working |
+| Local web dashboard | Live driver state, sensor health, event log, CSV export (localhost) | Working on the laptop |
 | Raspberry Pi | Future edge gateway target | Planned |
 | Haptic vibration motor | Future local warning actuator | Pending hardware |
 | MCP2515 + CAN transceiver | Future prototype CAN integration | Planned |
@@ -190,6 +192,16 @@ edge_ai/vision/src/
 
 > Current warnings indicate behavioral cues such as prolonged eye closure. They are not final medical drowsiness diagnoses.
 
+#### Image CNN baseline (`smartcap_ai/`)
+
+A separate vision-only baseline classifies a face crop with a CNN:
+
+```text
+Camera → face crop → CNN → smoothing → driver state
+```
+
+It uses three classes (alert, microsleep, yawning) and outputs ATTENTIVE, DROWSINESS_SUSPECTED, HIGH_RISK or UNKNOWN. It does not use the IMU and does not detect distraction. `smartcap_ai/src/live_img.py --eval` measures accuracy against the state a participant acts out; results from a single subject are a demo check, not a benchmark.
+
 ---
 
 ## Current Milestone
@@ -229,10 +241,40 @@ Automatic haptic vibration
 Raspberry Pi deployment
 CAN integration
 Battery enclosure
-Cloud dashboard
+Cloud dashboard (the local dashboard below is separate)
 Phone detection
 Real-road driving tests
 ```
+
+---
+
+## Dashboard
+
+A local web dashboard shows the live driver state, risk, sensor health, a state timeline and an event log, and exports each session to CSV. Only numbers and states are sent to it; camera images never leave the gateway.
+
+Start the dashboard (open http://localhost:8000):
+
+```text
+python dashboard/server.py            # add --demo to try it with fake data
+```
+
+Then send data with one of the following (run only one at a time, because the ESP32 stream and a webcam accept a single reader):
+
+```text
+# IMU + vision features (rule-based placeholder state)
+python gateway/receiver/dashboard_bridge.py --port COM5 --camera-url http://192.168.4.1/stream --show
+python gateway/receiver/dashboard_bridge.py --sim-imu --camera-url 0 --show      # test: webcam + simulated IMU
+
+# image CNN state
+python smartcap_ai/src/live_img.py --model models/img_cnn.pt --camera 0 --dashboard http://localhost:8000
+```
+
+Notes:
+
+- `dashboard_bridge.py` derives the driver state from simple rules with untuned thresholds. It is a placeholder until the fusion model exists. A source that is down never becomes `ATTENTIVE`.
+- If the dashboard receives no data for 3 seconds it shows `UNKNOWN`.
+- The session database `dashboard/smartcap.db` is not tracked by git.
+- Details: `dashboard/README.md`.
 
 ---
 
@@ -249,7 +291,22 @@ smartcap-driver-monitoring/
 │   ├── temporal_model/
 │   └── fusion/
 │
+├── smartcap_ai/                  # image CNN baseline
+│   └── src/
+│       ├── live_img.py
+│       └── dashboard_post.py
+│
 ├── gateway/
+│   └── receiver/
+│       ├── gateway_receiver.py
+│       ├── vision_worker.py
+│       └── dashboard_bridge.py
+│
+├── dashboard/                    # local web dashboard
+│   ├── server.py
+│   ├── index.html
+│   └── README.md
+│
 ├── datasets/
 ├── experiments/
 ├── docs/
@@ -268,6 +325,9 @@ smartcap-driver-monitoring/
 | `firmware/esp32_camera/` | Team 2 ESP32-S3 camera firmware |
 | `edge_ai/vision/` | Team 3 computer vision pipeline |
 | `edge_ai/fusion/` | IMU reading, time alignment, sensor fusion, and risk logic |
+| `gateway/receiver/` | Gateway receiver (IMU + camera), vision worker, dashboard bridge |
+| `smartcap_ai/` | Image CNN baseline and live evaluation |
+| `dashboard/` | Local web dashboard (server, page, session database) |
 | `datasets/schemas/` | Dataset format documentation |
 | `datasets/sample_data/` | Small anonymized sample data only |
 | `experiments/logs/` | Experiment documentation |
@@ -326,6 +386,8 @@ Example IMU message:
   "imu_quality": 1.00
 }
 ```
+
+The dashboard receives JSON through `POST /ingest`. Its extra fields (`state_source`, `state_reasons`, `sensor_quality`, `risk_level`, `probs`) are not yet part of the interface spec and need team agreement before they are treated as final.
 
 ---
 

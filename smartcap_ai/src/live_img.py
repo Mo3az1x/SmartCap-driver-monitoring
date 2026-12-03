@@ -3,8 +3,14 @@ Live driver state from the IMAGE model (CNN): camera -> face crop -> CNN -> smoo
 
     python src/live_img.py --model models/img_cnn.pt --camera 1          # laptop front camera
     python src/live_img.py --model models/img_cnn.pt --camera esp32      # cap camera
+    python src/live_img.py --model models/img_cnn.pt --camera http://192.168.4.1/stream     # cap camera
     python src/live_img.py --model models/img_cnn.onnx --camera 1        # ONNX (what the Raspberry Pi would run)
     python src/live_img.py --model models/img_cnn.pt --images my_images/alert --no-show   # test on a folder, no camera
+    python src/live_img.py --model models/img_cnn.pt --camera 0 --dashboard http://localhost:8000   # send to the dashboard
+    python src/live_img.py --model models/img_cnn.pt --camera http://192.168.4.1/stream --dashboard http://localhost:8000
+     
+    python server.py  
+
 
 Rules (starting values, tune with the team):
   no face for > 1.5 s            -> UNKNOWN (never ATTENTIVE when the camera sees nothing)
@@ -30,9 +36,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import imgmodels as im  # noqa: E402
 from engine import risk_level_for  # noqa: E402
 from landmarks import DEFAULT_MODEL, open_camera  # noqa: E402
+from dashboard_post import DashboardPoster  # noqa: E402   (EDIT 1: dashboard)
 
 COLOR = {"ATTENTIVE": (0, 200, 0), "DROWSINESS_SUSPECTED": (0, 100, 255), "HIGH_RISK": (0, 0, 255),
          "UNKNOWN": (180, 180, 180)}
+YAWN_COLOR = (0, 220, 255)   # BGR: yellow for yawning (eyes closed stays orange, high risk red)
 PRE = 128      # same two-step resize the test images went through (saved 128x128 crops -> model size)
 
 
@@ -223,12 +231,18 @@ def draw(frame, msg, box, fps):
     import cv2
     h, w = frame.shape[:2]
     color = COLOR.get(msg["state"], (255, 255, 255))
+    label = msg["state"]                      # display only: the state itself is not changed
+    ev0 = msg["evidence"][0] if msg["evidence"] else ""
+    if ev0 == "yawning":
+        color, label = YAWN_COLOR, "YAWNING"
+    elif ev0.startswith("eyes_closed"):
+        label = "EYES CLOSED - HIGH RISK" if msg["state"] == "HIGH_RISK" else "EYES CLOSED"
     if box is not None:
         x, y, bw, bh = box
         cv2.rectangle(frame, (x, y), (x + bw, y + bh), color, 2)
     if msg["state"] in ("HIGH_RISK", "DROWSINESS_SUSPECTED"):
         cv2.rectangle(frame, (0, 0), (w - 1, h - 1), color, 8)
-    cv2.putText(frame, f"State: {msg['state']}", (12, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.95, color, 3)
+    cv2.putText(frame, f"State: {label}", (12, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.95, color, 3)
     risk = "-" if msg["risk_score"] is None else f"{msg['risk_score']:.2f}"
     cv2.putText(frame, f"risk {msg['risk_level']} ({risk})  conf {msg['confidence']:.2f}  fps {fps:.0f}", (12, 62),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
@@ -259,6 +273,7 @@ def main():
     p.add_argument("--settle", type=float, default=1.0,
                    help="--eval: ignore this many seconds after each key press (you are still changing pose)")
     p.add_argument("--eval-out", default=str(Path(__file__).resolve().parents[1] / "reports" / "live_eval"))
+    p.add_argument("--dashboard", default=None, help="e.g. http://localhost:8000")   # EDIT 2: dashboard
     args = p.parse_args()
 
     pred = Predictor(args.model)
@@ -266,8 +281,10 @@ def main():
     log = open(args.log, "a", encoding="utf-8") if args.log else None
     last_print = [0.0]
     ev = LiveEval(pred.classes, args.settle) if args.eval else None
+    poster = DashboardPoster(args.dashboard) if args.dashboard else None             # EDIT 3: dashboard
 
     def handle(msg, t):
+        if poster: poster.send(msg)                                                  # EDIT 4: dashboard
         if t - last_print[0] >= 1.0:
             last_print[0] = t
             print(f"{msg['state']:<22} risk={msg['risk_level']:<8} conf={msg['confidence']:.2f} {msg['evidence']}")
