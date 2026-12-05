@@ -1,43 +1,46 @@
 # SmartCap Dashboard
 
-Run (no installs): `python server.py --demo` then open http://localhost:8000
-Real mode: `python server.py` and have the gateway POST JSON to `http://<laptop-ip>:8000/ingest`.
+Local web dashboard: live driver state, risk, sensor health, timeline, event log, CSV export.
+Standard library only (Python 3.9+), no installs.
 
-Gateway side (a few lines):
-```python
-import requests
-requests.post("http://localhost:8000/ingest", json={
-  "state": "DROWSY", "confidence": 0.91, "risk_score": 0.78,
-  "ear": 0.17, "mar": 0.2, "perclos": 0.4,
-  "pitch_deg": -22.1, "roll_deg": 1.4, "nodding_score": 0.6, "motion_energy": 0.1,
-  "head_down_duration_ms": 900, "imu_status": "OK", "camera_status": "OK",
-  "calibration_status": "CALIBRATED", "imu_quality": 1.0}, timeout=1)
+## Files
+| File | Goes to |
+|---|---|
+| `server.py`, `index.html`, `README.md` | `dashboard/` |
+| `dashboard_bridge.py`, `cnn_hook.py` | next to `gateway_receiver.py` (`gateway/receiver/`) |
+| `dashboard_post.py` | next to `live_img.py` (`smartcap_ai/src/`) |
+| `gateway_receiver.py` (patched) | replaces the one in `gateway/receiver/` (lines marked `# DASHBOARD`) |
+
+## Run
 ```
-All fields are optional. Missing ones show "-". A sensor failure should send `"state": "UNKNOWN"`.
-No data for 3 s: the dashboard itself shows UNKNOWN.
-Samples (1/s) and state-change events are saved in smartcap.db; "Export CSV" downloads the current session.
-
-## Connecting the real cap (dashboard_bridge.py)
-1. Copy `dashboard_bridge.py` next to `gateway_receiver.py` (it finds `vision_worker.py` in `../edge_ai/vision/src`, or pass `--vision-dir`).
-2. Laptop on the `SmartCap-CAM` Wi-Fi, Arduino on USB. Download `face_landmarker.task` BEFORE joining that Wi-Fi (no internet there).
-3. Terminal 1: `python server.py`   Terminal 2: `python dashboard_bridge.py --port COM5 --camera-url http://192.168.4.1/stream --show`
-4. No hardware test: `python dashboard_bridge.py --sim-imu --camera-url 0 --show` (webcam + fake IMU).
-- One process only: close the browser stream tab, the Arduino serial monitor, gateway_receiver.py and vision_worker.py.
-- The state comes from simple rules (placeholder v0, thresholds untuned, flags like `--perclos-warn`). Replace `Rules` with your fusion model later.
-- `--console` keeps the manual vibration test (`v 1`, `q`).
-
-## Model (live_img.py) -> dashboard
-Copy `dashboard_post.py` next to `live_img.py`, then three small edits in `live_img.py`:
-```python
-from dashboard_post import DashboardPoster                      # with the other imports
-p.add_argument("--dashboard", default=None, help="e.g. http://localhost:8000")   # in main(), with the other arguments
-poster = DashboardPoster(args.dashboard) if args.dashboard else None             # after `log = ...`
-# first line inside handle(msg, t):
-    if poster: poster.send(msg)
+python dashboard/server.py --demo        # fake data, to try the page
+python dashboard/server.py               # real data; open http://localhost:8000
 ```
-Run: `python server.py` then `python src/live_img.py --model models/img_cnn.pt --camera 1 --dashboard http://localhost:8000`
-The dashboard shows the model states (ATTENTIVE / DROWSINESS_SUSPECTED / HIGH_RISK / UNKNOWN), risk level, evidence and the class probabilities.
-The ESP32 stream takes one client: with `--camera esp32` nothing else may read the stream.
 
+## Real data, option 1: the gateway (IMU + camera + vision)
+```
+python gateway_receiver.py --vision --show --dashboard http://localhost:8000
+```
+The gateway owns the IMU (HTTP /imu) and the ESP32 stream, so nothing else may read the stream
+(close the browser tab; do not run live_img.py or vision_worker.py at the same time).
+`--tilt-down-deg` (default 30, a placeholder) = tilt counted as head down; use the cap's own threshold.
+The state comes from simple rules (placeholder v0, untuned) until the fusion model exists.
 
+## Real data, option 1b: the CNN model inside the gateway (CNN + IMU)
+```
+python gateway_receiver.py --cnn --show --dashboard http://localhost:8000
+```
+Runs the image CNN (`smartcap_ai/src/live_img.py` code) on the gateway's own flipped frames, plus the IMU. Optional model path: `--cnn D:\path\img_cnn.pt` (default `smartcap_ai/models/img_cnn.pt`). Use `--cnn` alone: adding `--vision` runs a second face detector on every frame.
+State = CNN state + IMU head-down cue (rule v0): head down for >= 2 s means HIGH_RISK; CNN ATTENTIVE with the IMU down means UNKNOWN.
 
+## Real data, option 2: the CNN model on its own
+```
+python src/live_img.py --model models/img_cnn.pt --camera 0 --dashboard http://localhost:8000
+```
+Vision only (no IMU). Note: the gateway flips the ESP32 image vertically before vision; live_img.py does not.
+
+## Notes
+- No data for 3 s: the dashboard itself shows UNKNOWN. A sensor that is down never becomes ATTENTIVE.
+- Samples (1/s) and state changes are stored in `smartcap.db` (not tracked by git); "Export CSV" downloads the session.
+- Only numbers and states are sent; camera images never leave the gateway.
+- Posting from another program: `POST /ingest` with JSON (`state`, `risk_score`, ...). All fields are optional.
